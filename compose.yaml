@@ -1,0 +1,70 @@
+name: turbo-smooth-brain
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath /home/dynamodblocal/data"
+    user: root
+    volumes:
+      - dynamodb-data:/home/dynamodblocal/data
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      BIND_ADDRESS: 0.0.0.0:3000
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      DYNAMODB_TABLE: turbo-smooth-brain
+      AUTO_CREATE_TABLE: "true"
+      AWS_REGION: ap-southeast-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY: "true"
+      RUST_LOG: info,tower_http=info
+      AWS_EC2_METADATA_DISABLED: "true"
+      SILO_ENDPOINT: http://silo:9000
+      SILO_REGION: us-east-1
+      SILO_BUCKET: ${SILO_BUCKET:-turbo-smooth-brain-images}
+      SILO_ACCESS_KEY: ${SILO_ACCESS_KEY:-turbo-local}
+      SILO_SECRET_KEY: ${SILO_SECRET_KEY:-turbo-local-secret-change-me}
+      BIFROST_ENABLED: ${BIFROST_ENABLED:-false}
+      BIFROST_BASE_URL: ${BIFROST_BASE_URL:-http://10.30.32.37:8080/v1}
+      BIFROST_API_KEY: ${BIFROST_API_KEY:-}
+      BIFROST_MODEL: ${BIFROST_MODEL:-dgx-spark/gemma-4-31b}
+      BIFROST_TIMEOUT_MS: ${BIFROST_TIMEOUT_MS:-15000}
+    depends_on:
+      dynamodb:
+        condition: service_started
+      silo:
+        condition: service_healthy
+    restart: unless-stopped
+
+  silo:
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    command: server --address ":9000" --console-address ":9001" /data
+    environment:
+      MINIO_ROOT_USER: ${SILO_ACCESS_KEY:-turbo-local}
+      MINIO_ROOT_PASSWORD: ${SILO_SECRET_KEY:-turbo-local-secret-change-me}
+    volumes:
+      - silo-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  dynamodb-data:
+  silo-data:
